@@ -1,89 +1,90 @@
 #include "../include/RNN.hpp"
-#include <cstdlib>
 #include <cmath>
 #include <fstream>
 
-RNN::RNN(int inSize, int hidSize) : inputSize(inSize), hiddenSize(hidSize) {
-    Wxh.resize(inputSize, std::vector<double>(hiddenSize));
-    Whh.resize(hiddenSize, std::vector<double>(hiddenSize));
-    bh.resize(hiddenSize, 0.0);
+RNN::RNN(int inSize, int hidSize, bool returnSequences) : inputSize(inSize), hiddenSize(hidSize), returnSequences(returnSequences) {
+    Wxh.resize(inputSize, hiddenSize);
+    Whh.resize(hiddenSize, hiddenSize);
+    bh = Vec::Zero(hiddenSize);
 
     // xavier init
     for (int i = 0; i < inputSize; ++i) {
         for (int j = 0; j < hiddenSize; ++j) {
-            Wxh[i][j] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(1.0 / inputSize);
+            Wxh(i, j) = Utils::init_uniform(std::sqrt(1.0 / inputSize));
         }
     }
     for (int i = 0; i < hiddenSize; ++i) {
         for (int j = 0; j < hiddenSize; ++j) {
-            Whh[i][j] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(1.0 / hiddenSize);
+            Whh(i, j) = Utils::init_uniform(std::sqrt(1.0 / hiddenSize));
         }
     }
-    
+
 }
 
 std::vector<double> RNN::forward(const std::vector<double>& input) {
-    lastInputs.push_back(input);
-    if (hiddenStates.empty()) hiddenStates.push_back(std::vector<double>(hiddenSize, 0.0));
-    std::vector<double> z(hiddenSize, 0.0);
-    std::vector<double> h(hiddenSize, 0.0);
-    
-    for (int hi = 0; hi < hiddenSize; ++hi) {
-        for (int i = 0; i < inputSize; ++i) {
-            z[hi] += lastInputs.back()[i] * Wxh[i][hi];
-        }
-        for (int j = 0; j < hiddenSize; ++j) {
-            z[hi] += hiddenStates.back()[j] * Whh[j][hi];
-        }
-        z[hi] += bh[hi];
-        h[hi] = std::tanh(z[hi]);
+    int seqLen = input.size() / inputSize;
+    lastInputs = ConstMatMap(input.data(), seqLen, inputSize);
+    hiddenStates = RowMat::Zero(seqLen + 1, hiddenSize);
+
+    // input part of every z_t at once: row t-1 is Wxhᵀx_t
+    RowMat xw = lastInputs * Wxh;
+
+    // z_t = Wxhᵀx_t + Whhᵀh_{t-1} + b, h_t = tanh(z_t)
+    for (int t = 1; t <= seqLen; ++t) {
+        hiddenStates.row(t) = (xw.row(t-1) + hiddenStates.row(t-1) * Whh + bh.transpose()).array().tanh();
     }
 
-    zStates.push_back(z);
-    hiddenStates.push_back(h);
-
-    return h; 
+    if (returnSequences) {
+        return std::vector<double>(hiddenStates.data() + hiddenSize, hiddenStates.data() + hiddenStates.size());
+    }
+    return std::vector<double>(hiddenStates.data() + seqLen * hiddenSize, hiddenStates.data() + hiddenStates.size());
 }
 
 std::vector<double> RNN::backward(const std::vector<double>& outputGradient, double learningRate) {
-    std::vector<double> inputGradient(inputSize, 0.0);
-    std::vector<double> hiddenGradient = outputGradient;
+    int seqLen = lastInputs.rows();
+    ConstMatMap dOut(outputGradient.data(), returnSequences ? seqLen : 1, hiddenSize);
 
-    for (int t = hiddenStates.size() - 1; t > 0; --t) {
-        std::vector<double> nextHiddenGradient(hiddenSize, 0.0);
-        for (int hi = 0; hi < hiddenSize; ++hi) {
-            double dz = hiddenGradient[hi] * (1 - std::tanh(zStates[t-1][hi]) * std::tanh(zStates[t-1][hi]));
+    // BPTT: dh_t = (grad from the output at t) + (grad flowing back from h_{t+1})
+    // row t-1 of dZ is dz_t
+    RowMat dZ(seqLen, hiddenSize);
+    Eigen::RowVectorXd dh = Eigen::RowVectorXd::Zero(hiddenSize);
+    for (int t = seqLen; t >= 1; --t) {
+        if (returnSequences) dh += dOut.row(t-1);
+        else if (t == seqLen) dh += dOut.row(0);
 
-            for (int in = 0; in < inputSize; ++in) {
-                inputGradient[in] += Wxh[in][hi] * dz;
-                Wxh[in][hi] -= learningRate * dz * lastInputs[t-1][in];
-            }
-            for (int hj = 0; hj < hiddenSize; ++hj) {
-                nextHiddenGradient[hj] += Whh[hj][hi] * dz;
-                Whh[hj][hi] -= learningRate * dz * hiddenStates[t-1][hj];
-            }
-            bh[hi] -= learningRate * dz;
-        }
-        hiddenGradient = nextHiddenGradient;
+        // dz_t = dh_t ⊙ (1 − h_t²)
+        dZ.row(t-1) = dh.array() * (1.0 - hiddenStates.row(t).array().square());
+
+        // dh_{t-1} = Whh·dz_t
+        dh = dZ.row(t-1) * Whh.transpose();
     }
+
+    // same weights at every step, so their grads sum over time:
+    // dWxh = Σ x_t dz_tᵀ = Xᵀ·dZ, dWhh = Σ h_{t-1} dz_tᵀ = H_prevᵀ·dZ, db = Σ dz_t
+    RowMat dWxh = lastInputs.transpose() * dZ;
+    RowMat dWhh = hiddenStates.topRows(seqLen).transpose() * dZ;
+    Vec dbh = dZ.colwise().sum().transpose();
+
+    // dx_t = Wxh·dz_t, one row per timestep
+    std::vector<double> inputGradient(seqLen * inputSize);
+    MatMap(inputGradient.data(), seqLen, inputSize).noalias() = dZ * Wxh.transpose();
+
+    // grad descent, once per sequence
+    Wxh -= learningRate * dWxh;
+    Whh -= learningRate * dWhh;
+    bh -= learningRate * dbh;
 
     return inputGradient;
 }
 
 void RNN::save_weights(std::ofstream& file) {
-    for (const auto& row : Wxh) file.write(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(double));
-    for (const auto& row : Whh) file.write(reinterpret_cast<const char*>(row.data()), row.size() * sizeof(double));
+    file.write(reinterpret_cast<const char*>(Wxh.data()), Wxh.size() * sizeof(double));
+    file.write(reinterpret_cast<const char*>(Whh.data()), Whh.size() * sizeof(double));
     file.write(reinterpret_cast<const char*>(bh.data()), bh.size() * sizeof(double));
 }
 
 void RNN::load_weights(std::ifstream& file) {
-    for (auto& row : Wxh) file.read(reinterpret_cast<char*>(row.data()), row.size() * sizeof(double));
-    for (auto& row : Whh) file.read(reinterpret_cast<char*>(row.data()), row.size() * sizeof(double));
+    file.read(reinterpret_cast<char*>(Wxh.data()), Wxh.size() * sizeof(double));
+    file.read(reinterpret_cast<char*>(Whh.data()), Whh.size() * sizeof(double));
     file.read(reinterpret_cast<char*>(bh.data()), bh.size() * sizeof(double));
-}
-
-void RNN::reset_states() {
-    lastInputs.clear();
-    hiddenStates.clear();
-    zStates.clear();
 }

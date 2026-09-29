@@ -1,5 +1,6 @@
 #pragma once
 #include "Layer.hpp"
+#include "Utils.hpp"
 #include <vector>
 #include <fstream>
 
@@ -9,18 +10,15 @@ private:
     int contextDim;
     int headDim;
     int rankDim;
-    
-    std::vector<double> W_Q, W_K, W_Vd, W_Vu;
-    
+
+    RowMat W_Q, W_K, W_Vd, W_Vu; // queryDim x headDim, contextDim x headDim, contextDim x rankDim, rankDim x headDim
+
     int querySeqLen;
     int contextSeqLen;
-    
-    std::vector<double> last_query_X, last_context_X, last_dX_context;
-    std::vector<double> last_Q, last_K, last_V, last_P, last_Hv;
 
-    int inline getIndex(int seq_idx, int dim_idx, int matrix_dim) const {
-        return seq_idx * matrix_dim + dim_idx;
-    }
+    RowMat last_query_X, last_context_X;
+    RowMat last_Q, last_K, last_V, last_P, last_Hv;
+    std::vector<double> last_dX_context;
 
 public:
     CrossAttention(int queryDim, int contextDim, int headDim, int rankDim);

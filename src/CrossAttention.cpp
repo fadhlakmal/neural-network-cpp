@@ -1,242 +1,101 @@
 #include "../include/CrossAttention.hpp"
-#include <cstdlib>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
 
 CrossAttention::CrossAttention(int queryDim, int contextDim, int headDim, int rankDim) : queryDim(queryDim), contextDim(contextDim), headDim(headDim), rankDim(rankDim), querySeqLen(0), contextSeqLen(0) {
-    
-    W_Q.resize(queryDim * headDim);
-    W_K.resize(contextDim * headDim);
-    W_Vd.resize(contextDim * rankDim);
-    W_Vu.resize(rankDim * headDim);
 
-    for (int i = 0; i < queryDim * headDim; ++i) {
-        W_Q[i] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(2.0 / queryDim);
+    W_Q.resize(queryDim, headDim);
+    W_K.resize(contextDim, headDim);
+    W_Vd.resize(contextDim, rankDim);
+    W_Vu.resize(rankDim, headDim);
+
+    for (int i = 0; i < W_Q.size(); ++i) {
+        W_Q.data()[i] = Utils::init_uniform(std::sqrt(2.0 / queryDim));
     }
-    for (int i = 0; i < contextDim * headDim; ++i) {
-        W_K[i] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(2.0 / contextDim);
+    for (int i = 0; i < W_K.size(); ++i) {
+        W_K.data()[i] = Utils::init_uniform(std::sqrt(2.0 / contextDim));
     }
-    for (int i = 0; i < contextDim * rankDim; ++i) {
-        W_Vd[i] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(2.0 / contextDim);
+    for (int i = 0; i < W_Vd.size(); ++i) {
+        W_Vd.data()[i] = Utils::init_uniform(std::sqrt(2.0 / contextDim));
     }
-    for (int i = 0; i < rankDim * headDim; ++i) {
-        W_Vu[i] = (((double)rand() / RAND_MAX) * 2.0 - 1.0) * std::sqrt(2.0 / rankDim);
+    for (int i = 0; i < W_Vu.size(); ++i) {
+        W_Vu.data()[i] = Utils::init_uniform(std::sqrt(2.0 / rankDim));
     }
 }
 
 void CrossAttention::set_context(const std::vector<double>& context_features, int seq_len) {
-    last_context_X = context_features;
-    contextSeqLen = seq_len;
-    
-    if (context_features.size() != static_cast<size_t>(contextSeqLen * contextDim)) {
+    if (context_features.size() != static_cast<size_t>(seq_len * contextDim)) {
         throw std::invalid_argument("Context features size mismatch.");
     }
+
+    contextSeqLen = seq_len;
+    last_context_X = ConstMatMap(context_features.data(), contextSeqLen, contextDim);
 }
 
 std::vector<double> CrossAttention::forward(const std::vector<double>& query_input) {
     querySeqLen = query_input.size() / queryDim;
-    last_query_X = query_input;
-    
-    last_Q.assign(querySeqLen * headDim, 0.0);
-    last_K.assign(contextSeqLen * headDim, 0.0);
-    last_Hv.assign(contextSeqLen * rankDim, 0.0);
-    last_V.assign(contextSeqLen * headDim, 0.0);
-    last_P.assign(querySeqLen * contextSeqLen, 0.0);
-    
-    std::vector<double> output(querySeqLen * headDim, 0.0);
+    last_query_X = ConstMatMap(query_input.data(), querySeqLen, queryDim);
 
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double q_sum = 0.0;
-            for (int i = 0; i < queryDim; ++i) {
-                q_sum += last_query_X[getIndex(q_idx, i, queryDim)] * W_Q[getIndex(i, dim_idx, headDim)];
-            }
-            last_Q[getIndex(q_idx, dim_idx, headDim)] = q_sum;
-        }
-    }
+    last_Q.noalias() = last_query_X * W_Q;
 
-    // down proj
-    for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double k_sum = 0.0;
-            for (int i = 0; i < contextDim; ++i) {
-                k_sum += last_context_X[getIndex(k_idx, i, contextDim)] * W_K[getIndex(i, dim_idx, headDim)];
-            }
-            last_K[getIndex(k_idx, dim_idx, headDim)] = k_sum;
-        }
-        
-        for (int rank_idx = 0; rank_idx < rankDim; ++rank_idx) {
-            double hv_sum = 0.0;
-            for (int i = 0; i < contextDim; ++i) {
-                hv_sum += last_context_X[getIndex(k_idx, i, contextDim)] * W_Vd[getIndex(i, rank_idx, rankDim)];
-            }
-            last_Hv[getIndex(k_idx, rank_idx, rankDim)] = hv_sum;
-        }
-    }
+    // K proj, V down proj, V up proj
+    last_K.noalias() = last_context_X * W_K;
+    last_Hv.noalias() = last_context_X * W_Vd;
+    last_V.noalias() = last_Hv * W_Vu;
 
-    // up proj
-    for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double v_sum = 0.0;
-            for (int rank_idx = 0; rank_idx < rankDim; ++rank_idx) {
-                v_sum += last_Hv[getIndex(k_idx, rank_idx, rankDim)] * W_Vu[getIndex(rank_idx, dim_idx, headDim)];
-            }
-            last_V[getIndex(k_idx, dim_idx, headDim)] = v_sum;
-        }
-    }
+    // attn: P = softmax(QKᵀ / √d)
+    last_P.noalias() = last_Q * last_K.transpose();
+    last_P /= std::sqrt(static_cast<double>(headDim));
+    Utils::softmax_rows(last_P);
 
-    // attn
-    double scale = std::sqrt(static_cast<double>(headDim));
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        std::vector<double> s_val(contextSeqLen, 0.0);
-        double max_s = -1e9;
-        
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            double dot_product = 0.0;
-            for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-                dot_product += last_Q[getIndex(q_idx, dim_idx, headDim)] * last_K[getIndex(k_idx, dim_idx, headDim)];
-            }
-            double s = dot_product / scale;
-            s_val[k_idx] = s;
-            if (s > max_s) max_s = s;
-        }
-
-        double row_sum = 0.0;
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            double p = std::exp(s_val[k_idx] - max_s); 
-            last_P[getIndex(q_idx, k_idx, contextSeqLen)] = p;
-            row_sum += p;
-        }
-
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            last_P[getIndex(q_idx, k_idx, contextSeqLen)] /= row_sum;
-        }
-    }
-
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double y = 0.0;
-            for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-                y += last_P[getIndex(q_idx, k_idx, contextSeqLen)] * last_V[getIndex(k_idx, dim_idx, headDim)];
-            }
-            output[getIndex(q_idx, dim_idx, headDim)] = y;
-        }
-    }
+    // output: Y = PV
+    std::vector<double> output(querySeqLen * headDim);
+    MatMap(output.data(), querySeqLen, headDim).noalias() = last_P * last_V;
 
     return output;
 }
 
 std::vector<double> CrossAttention::backward(const std::vector<double>& outputGradient, double learningRate) {
-    std::vector<double> dW_Q(W_Q.size(), 0.0);
-    std::vector<double> dW_K(W_K.size(), 0.0);
-    std::vector<double> dW_Vd(W_Vd.size(), 0.0);
-    std::vector<double> dW_Vu(W_Vu.size(), 0.0);
+    ConstMatMap dY(outputGradient.data(), querySeqLen, headDim);
 
-    std::vector<double> dV(contextSeqLen * headDim, 0.0);
-    std::vector<double> dP(querySeqLen * contextSeqLen, 0.0);
-    std::vector<double> dS(querySeqLen * contextSeqLen, 0.0);
-    std::vector<double> dQ(querySeqLen * headDim, 0.0);
-    std::vector<double> dK(contextSeqLen * headDim, 0.0);
-    std::vector<double> dHv(contextSeqLen * rankDim, 0.0);
-    std::vector<double> dX_query(querySeqLen * queryDim, 0.0);
+    // output grad wrt P and V: dP = dY·Vᵀ, dV = Pᵀ·dY
+    RowMat dP = dY * last_V.transpose();
+    RowMat dV = last_P.transpose() * dY;
 
-    // output grad wrt P and V
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double grad = outputGradient[getIndex(q_idx, dim_idx, headDim)];
-            for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-                double p = last_P[getIndex(q_idx, k_idx, contextSeqLen)];
-                double v = last_V[getIndex(k_idx, dim_idx, headDim)];
-                dP[getIndex(q_idx, k_idx, contextSeqLen)] += grad * v;
-                dV[getIndex(k_idx, dim_idx, headDim)] += grad * p;
-            }
-        }
-    }
+    // V up proj grad: dW_Vu = Hvᵀ·dV, dHv = dV·W_Vuᵀ
+    RowMat dW_Vu = last_Hv.transpose() * dV;
+    RowMat dHv = dV * W_Vu.transpose();
 
-    // V up proj grad
-    for (int r_idx = 0; r_idx < rankDim; ++r_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double sum = 0.0;
-            for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-                sum += last_Hv[getIndex(k_idx, r_idx, rankDim)] * dV[getIndex(k_idx, dim_idx, headDim)];
-            }
-            dW_Vu[getIndex(r_idx, dim_idx, headDim)] = sum;
-        }
-    }
+    // V down proj grad: dW_Vd = X_ctxᵀ·dHv
+    RowMat dW_Vd = last_context_X.transpose() * dHv;
 
-    for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-        for (int r_idx = 0; r_idx < rankDim; ++r_idx) {
-            double sum = 0.0;
-            for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-                sum += dV[getIndex(k_idx, dim_idx, headDim)] * W_Vu[getIndex(r_idx, dim_idx, headDim)];
-            }
-            dHv[getIndex(k_idx, r_idx, rankDim)] = sum;
-        }
-    }
-
-    // V down proj grad
-    for (int i = 0; i < contextDim; ++i) {
-        for (int r_idx = 0; r_idx < rankDim; ++r_idx) {
-            double sum = 0.0;
-            for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-                sum += last_context_X[getIndex(k_idx, i, contextDim)] * dHv[getIndex(k_idx, r_idx, rankDim)];
-            }
-            dW_Vd[getIndex(i, r_idx, rankDim)] = sum;
-        }
-    }
-
-    // softmax grad
+    // softmax grad: dS = P ⊙ (dP − rowsum(dP ⊙ P)) / √d
     double scale = 1.0 / std::sqrt(static_cast<double>(headDim));
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        double row_sum = 0.0;
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            row_sum += dP[getIndex(q_idx, k_idx, contextSeqLen)] * last_P[getIndex(q_idx, k_idx, contextSeqLen)];
-        }
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            double ds_tilde = last_P[getIndex(q_idx, k_idx, contextSeqLen)] * (dP[getIndex(q_idx, k_idx, contextSeqLen)] - row_sum);
-            dS[getIndex(q_idx, k_idx, contextSeqLen)] = ds_tilde * scale;
-        }
-    }
+    Vec row_sum = (dP.array() * last_P.array()).rowwise().sum();
+    RowMat dS = (last_P.array() * (dP.colwise() - row_sum).array()) * scale;
 
-    // S grad wrt Q and K
-    for (int q_idx = 0; q_idx < querySeqLen; ++q_idx) {
-        for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-            double s_grad = dS[getIndex(q_idx, k_idx, contextSeqLen)];
-            for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-                dQ[getIndex(q_idx, dim_idx, headDim)] += s_grad * last_K[getIndex(k_idx, dim_idx, headDim)];
-                dK[getIndex(k_idx, dim_idx, headDim)] += s_grad * last_Q[getIndex(q_idx, dim_idx, headDim)];
-            }
-        }
-    }
+    // S grad wrt Q and K: dQ = dS·K, dK = dSᵀ·Q
+    RowMat dQ = dS * last_K;
+    RowMat dK = dS.transpose() * last_Q;
 
-    last_dX_context.assign(contextSeqLen * contextDim, 0.0);
+    // Q grad wrt W_Q and query X: dW_Q = X_qᵀ·dQ, dX_q = dQ·W_Qᵀ
+    RowMat dW_Q = last_query_X.transpose() * dQ;
+    std::vector<double> dX_query(querySeqLen * queryDim);
+    MatMap(dX_query.data(), querySeqLen, queryDim).noalias() = dQ * W_Q.transpose();
 
-    // dK grad wrt W_K
-    for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-        for (int dim_idx = 0; dim_idx < headDim; ++dim_idx) {
-            double k_grad = dK[getIndex(k_idx, dim_idx, headDim)];
-            for (int i = 0; i < contextDim; ++i) {
-                last_dX_context[getIndex(k_idx, i, contextDim)] += W_K[getIndex(i, dim_idx, headDim)] * k_grad;
-            }
-        }
-    }
+    // K grad wrt W_K: dW_K = X_ctxᵀ·dK
+    RowMat dW_K = last_context_X.transpose() * dK;
 
-    // K grad wrt W_K
-    for (int k_idx = 0; k_idx < contextSeqLen; ++k_idx) {
-        for (int r_idx = 0; r_idx < rankDim; ++r_idx) {
-            double hv_grad = dHv[getIndex(k_idx, r_idx, rankDim)];
-            for (int i = 0; i < contextDim; ++i) {
-                last_dX_context[getIndex(k_idx, i, contextDim)] += W_Vd[getIndex(i, r_idx, rankDim)] * hv_grad;
-            }
-        }
-    }
+    // K and Hv grad wrt context X: dX_ctx = dK·W_Kᵀ + dHv·W_Vdᵀ
+    last_dX_context.resize(contextSeqLen * contextDim);
+    MatMap(last_dX_context.data(), contextSeqLen, contextDim).noalias() = dK * W_K.transpose() + dHv * W_Vd.transpose();
 
     // grad descent
-    for (size_t i = 0; i < W_Q.size(); ++i) W_Q[i] -= learningRate * dW_Q[i];
-    for (size_t i = 0; i < W_K.size(); ++i) W_K[i] -= learningRate * dW_K[i];
-    for (size_t i = 0; i < W_Vd.size(); ++i) W_Vd[i] -= learningRate * dW_Vd[i];
-    for (size_t i = 0; i < W_Vu.size(); ++i) W_Vu[i] -= learningRate * dW_Vu[i];
+    W_Q -= learningRate * dW_Q;
+    W_K -= learningRate * dW_K;
+    W_Vd -= learningRate * dW_Vd;
+    W_Vu -= learningRate * dW_Vu;
 
     return dX_query;
 }

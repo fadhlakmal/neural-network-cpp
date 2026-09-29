@@ -1,16 +1,14 @@
 #pragma once
 #include "Layer.hpp"
+#include "Utils.hpp"
 #include <vector>
 
 class Embedding : public Layer {
 private:
     int vocabSize;
     int embeddingDim;
-    std::vector<std::vector<double>> embeddings;
+    RowMat embeddings; // vocabSize x embeddingDim
     std::vector<int> lastInputIndices;
-    inline int getIndex(int vocab_idx, int dim_idx) const {
-        return vocab_idx * embeddingDim + dim_idx;
-    }
 
 public:
     Embedding(int vocabSize, int embeddingDim);

@@ -1,5 +1,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <algorithm>
+#include <cstdlib>
 
 #include "../include/Model.hpp"
 #include "../include/Layer.hpp"
@@ -17,6 +19,9 @@
 namespace py = pybind11;
 
 PYBIND11_MODULE(fent, m) {
+    // at batch size 1 the matrices are small, past a few threads the sync cost outweighs the split work
+    if (!std::getenv("OMP_NUM_THREADS")) Eigen::setNbThreads(std::min(4, Eigen::nbThreads()));
+
     py::class_<Layer>(m, "Layer")
         .def("forward", &Layer::forward)
         .def("backward", &Layer::backward);
@@ -25,8 +30,7 @@ PYBIND11_MODULE(fent, m) {
     py::class_<Conv2D, Layer>(m, "Conv2D")
         .def(py::init<int, int, int, int, int>());
     py::class_<RNN, Layer>(m, "RNN")
-        .def(py::init<int, int>())
-        .def("reset_states", &RNN::reset_states);
+        .def(py::init<int, int, bool>(), py::arg("inSize"), py::arg("hidSize"), py::arg("returnSequences") = false);
     py::class_<MaxPool2D, Layer>(m, "MaxPool2D")
         .def(py::init<int, int, int, int>());
     py::class_<Embedding, Layer>(m, "Embedding")

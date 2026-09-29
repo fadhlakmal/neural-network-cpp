@@ -1,14 +1,15 @@
 #pragma once
 #include "Layer.hpp"
+#include "Utils.hpp"
 #include <vector>
 
 class Linear : public Layer {
 private:
     int inputSize;
     int outputSize;
-    std::vector<std::vector<double>> weights;
-    std::vector<double> biases;
-    std::vector<double> lastInput;
+    RowMat weights; // inputSize x outputSize
+    Vec biases;
+    Vec lastInput;
 
 public:
     Linear(int inSize, int outSize);

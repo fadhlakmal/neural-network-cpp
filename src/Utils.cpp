@@ -24,4 +24,11 @@ namespace Utils {
         }
         return p;
     }
+
+    void softmax_rows(RowMat& s) {
+        Vec row_max = s.rowwise().maxCoeff();
+        s = (s.colwise() - row_max).array().exp();
+        Vec row_sum = s.rowwise().sum();
+        s.array().colwise() /= row_sum.array();
+    }
 }

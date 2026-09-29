@@ -5,6 +5,7 @@ train_nn
 
 *.o
 *.obj
+*.d
 *.so
 *.dll
 *.dylib
@@ -19,3 +20,5 @@ train_nn
 env/
 
 *.bin
+
+/.claude

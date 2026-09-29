@@ -1,5 +1,6 @@
 #pragma once
 #include "Layer.hpp"
+#include "Utils.hpp"
 #include <vector>
 #include <fstream>
 
@@ -8,12 +9,9 @@ private:
     int inputDim;
     int headDim;
     int rankDim;
-    std::vector<double> W_Q, W_K, W_Vd, W_Vu;
+    RowMat W_Q, W_K, W_Vd, W_Vu; // inputDim x headDim, inputDim x headDim, inputDim x rankDim, rankDim x headDim
     int lastSeqLen;
-    std::vector<double> last_X, last_Q, last_K, last_V, last_P, last_Hv;
-    int inline getIndex(int seq_idx, int dim_idx, int matrix_dim) const {
-        return seq_idx * matrix_dim + dim_idx;
-    }
+    RowMat last_X, last_Q, last_K, last_V, last_P, last_Hv;
 
 public:
     SelfAttention(int inputDim, int headDim, int rankDim);

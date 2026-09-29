@@ -1,5 +1,6 @@
 #pragma once
 #include "Layer.hpp"
+#include "Utils.hpp"
 #include <vector>
 
 class Conv2D : public Layer {
@@ -8,9 +9,9 @@ private:
     int inHeight, inWidth;
     int outHeight, outWidth;
     int kernelSize;
-    std::vector<std::vector<std::vector<std::vector<double>>>> kernels; 
-    std::vector<double> biases;
-    std::vector<double> lastInput;
+    RowMat kernels; // outChannels x (inChannels * kernelSize * kernelSize), row = [ic][ky][kx]
+    Vec biases;
+    RowMat lastCols; // im2col of last input, (inChannels * kernelSize * kernelSize) x (outHeight * outWidth)
     inline int getIndex(int c, int y, int x, int height, int width) const {
         return c * (height * width) + y * width + x;
     }
