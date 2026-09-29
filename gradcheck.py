@@ -117,6 +117,8 @@ check("Embedding", nn.Embedding(10, 4), np.array([3.0, 7.0, 3.0, 1.0]))
 
 check("RNN (5 steps, last h)", nn.RNN(4, 6), randn(5 * 4))
 check("RNN (5 steps, all h)", nn.RNN(4, 6, True), randn(5 * 4))
+check("LSTM (5 steps, last h)", nn.LSTM(4, 6), randn(5 * 4))
+check("LSTM (5 steps, all h)", nn.LSTM(4, 6, True), randn(5 * 4))
 
 check("SelfAttention", nn.SelfAttention(6, 6, 3), randn(5 * 6))
 

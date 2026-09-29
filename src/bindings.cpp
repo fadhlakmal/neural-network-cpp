@@ -9,6 +9,7 @@
 #include "../include/Conv2D.hpp"
 #include "../include/MaxPool2D.hpp"
 #include "../include/RNN.hpp"
+#include "../include/LSTM.hpp"
 #include "../include/Activations.hpp"
 #include "../include/Loss.hpp"
 #include "../include/Utils.hpp"
@@ -30,6 +31,8 @@ PYBIND11_MODULE(fent, m) {
     py::class_<Conv2D, Layer>(m, "Conv2D")
         .def(py::init<int, int, int, int, int>());
     py::class_<RNN, Layer>(m, "RNN")
+        .def(py::init<int, int, bool>(), py::arg("inSize"), py::arg("hidSize"), py::arg("returnSequences") = false);
+    py::class_<LSTM, Layer>(m, "LSTM")
         .def(py::init<int, int, bool>(), py::arg("inSize"), py::arg("hidSize"), py::arg("returnSequences") = false);
     py::class_<MaxPool2D, Layer>(m, "MaxPool2D")
         .def(py::init<int, int, int, int>());
